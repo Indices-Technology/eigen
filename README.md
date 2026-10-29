@@ -23,7 +23,7 @@ Users see it as **Indices Account** / **Sign in with Indices**. MarketX, Dasah, 
 
 ## Plan
 
-1. **ES256 + JWKS inside MarketX.** Accept old HS256 tokens during cutover, drop them after a week.
+1. **ES256 + JWKS inside MarketX.** Accept old HS256 tokens during cutover, then drop them. *Code done 2026-10-27 (MarketX + Dasah); rollout runbook in MarketX `docs/AUTHENTICATION.md` §8.*
 2. **Isolate MarketX auth code** behind one boundary.
 3. **Stand up Eigen** with `oidc-provider`. MarketX and Dasah become clients; MarketX's hand-rolled `/api/oauth/*` server is retired.
 4. **Move credential tables** into Eigen's own database. Profile data stays in each app.
