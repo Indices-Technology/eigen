@@ -1,0 +1,14 @@
+# Architecture Decision Records (ADRs)
+
+An ADR records a decision that is costly to reverse: what we chose, what we
+rejected, and what would make us change our mind. They are written for a reader
+who joins later and asks "why is it like this?". Format follows
+`axioms/docs/decisions/0000-template.md`.
+
+| ADR | Decision | Status |
+|---|---|---|
+| [0001](0001-oidc-provider.md) | Eigen is an OpenID Connect provider built on `oidc-provider` | Accepted |
+| [0002](0002-eigen-owns-its-data.md) | Eigen owns its own Postgres; same user IDs; plain SQL | Accepted |
+| [0003](0003-issuer-url.md) | Issuer is `https://accounts.indicestech.com` | Accepted |
+| [0004](0004-sign-in-methods.md) | Password, WhatsApp OTP, Google. Facebook and TikTok dropped | Accepted |
+| [0005](0005-native-apps.md) | Native apps sign in through the system browser with PKCE | Proposed |

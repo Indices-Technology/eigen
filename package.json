@@ -9,15 +9,20 @@
   "scripts": {
     "dev": "node --watch --env-file-if-exists=.env src/server.ts",
     "start": "node --env-file-if-exists=.env src/server.ts",
-    "test": "node --test",
+    "test": "node --env-file-if-exists=.env --test",
+    "migrate": "node --env-file-if-exists=.env src/db/migrate.ts",
     "typecheck": "tsc"
   },
   "dependencies": {
-    "express": "^5.3.0"
+    "@neon/config": "^1.9.6",
+    "@neon/env": "^1.6.6",
+    "express": "^5.3.0",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
     "@types/node": "^24.19.2",
+    "@types/pg": "^8.23.1",
     "typescript": "^7.0.2"
   }
 }
