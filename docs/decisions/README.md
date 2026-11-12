@@ -12,3 +12,4 @@ who joins later and asks "why is it like this?". Format follows
 | [0003](0003-issuer-url.md) | Issuer is `https://accounts.indicestech.com` | Accepted |
 | [0004](0004-sign-in-methods.md) | Password, WhatsApp OTP, Google. Facebook and TikTok dropped | Accepted |
 | [0005](0005-native-apps.md) | Native apps sign in through the system browser with PKCE | Proposed |
+| [0006](0006-signing-keys.md) | ES256 signing keys, held in the `JWKS` environment secret | Accepted |

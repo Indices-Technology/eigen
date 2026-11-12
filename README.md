@@ -36,6 +36,7 @@ Earlier work in MarketX (ES256 + JWKS, 2026-10-27) is superseded: once MarketX i
 
 ```bash
 npm install
+npm run keygen    # prints a JWKS= line for .env (ADR-0006)
 npm run dev       # :4200
 npm run migrate   # applies migrations/ to DATABASE_URL
 npm test          # DB tests skip unless TEST_DATABASE_URL is set
