@@ -40,6 +40,10 @@ MarketX's where it had one (`src/rateLimit.ts`):
 | Token endpoint | IP | 120 | 5 min | 15 min |
 
 Each code also dies after 5 wrong tries, and a new code kills the old one.
+Codes are stored as an HMAC under a key derived from `COOKIE_KEYS`, not a
+plain hash: a plain hash of 6 digits falls to a million guesses, so a stolen
+database copy would reveal live codes. Rotating `COOKIE_KEYS` keeps codes in
+flight working (every listed key is tried).
 
 The per-IP password limit counts **failures only**, so an office or campus on
 one IP where people type the right password is never locked out.
@@ -76,7 +80,14 @@ people more than it stops attackers. It sits behind 3 sign-ups per IP per hour.
 ### Positive
 - MarketX's limits carried over, plus new ones (`/auth`, `/token`, per-code
   attempts). No Redis.
-- Every block and failure is written to `audit_events` (kept 365 days).
+- Every block and failure is written to `audit_events`. Rows are kept 365
+  days; IP address and browser are wiped after 90 (personal data, little use
+  after a fresh incident). Emails and phone numbers stay, because "who tried
+  to get into ada@...?" is the question investigations ask. Access is by
+  database credentials only: only Eigen's service and its operator hold them.
+- ID tokens can't be recalled during their 1-hour life. Apps must verify
+  them (signature against `/jwks`, `iss`, `aud`, `exp`, `nonce`) once at
+  sign-in, then run their own session; never use an ID token as the session.
 
 ### Negative / trade-offs
 - Each limited request is one extra database write. Fine at our size.

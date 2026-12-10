@@ -1,15 +1,25 @@
-import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 import type { Db } from './accounts.ts'
 
 /**
  * One-time secrets: 6-digit codes (WhatsApp or email) and emailed links (migration 003).
- * Only SHA-256 hashes are stored. A fast hash is enough here, unlike
- * passwords: the secrets are random, short-lived and attempt-limited.
+ * Links (32 random bytes) are stored as SHA-256: nothing to enumerate.
+ * Codes are stored as an HMAC keyed from COOKIE_KEYS: a plain hash of a
+ * 6-digit code falls to a million guesses, so a copy of the database alone
+ * would reveal live codes. With the key outside the database, it doesn't.
+ * Fast hashes are fine here, unlike passwords: the secrets are random,
+ * short-lived and attempt-limited.
  */
 
 export type Purpose = 'signin' | 'verify_email' | 'reset_password'
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest()
+
+/** Keyed code hash. A derived sub-key, so the cookie key itself never touches codes. */
+const codeMac = (key: string, target: string, code: string) =>
+  createHmac('sha256', createHmac('sha256', key).update('eigen one-time codes').digest())
+    .update(`${target}:${code}`)
+    .digest()
 
 /** Wrong guesses one code survives. */
 export const MAX_CODE_ATTEMPTS = 5
@@ -21,7 +31,7 @@ const TTL_SEC: Record<Purpose, number> = {
 }
 
 /** A fresh 6-digit code for a phone or email. Earlier unused codes for it stop working. */
-export async function issueCode(db: Db, purpose: Purpose, target: string, accountId?: string) {
+export async function issueCode(db: Db, keys: string[], purpose: Purpose, target: string, accountId?: string) {
   // crypto.randomInt, not Math.random (which MarketX used): Math.random is
   // predictable enough that codes could be guessed from earlier ones.
   const code = String(randomInt(0, 1_000_000)).padStart(6, '0')
@@ -33,7 +43,7 @@ export async function issueCode(db: Db, purpose: Purpose, target: string, accoun
   await db.query(
     `insert into one_time_codes (purpose, target, account_id, secret_hash, expires_at)
      values ($1, $2, $3, $4, now() + make_interval(secs => $5))`,
-    [purpose, target, accountId ?? null, sha256(`${target}:${code}`), TTL_SEC[purpose]],
+    [purpose, target, accountId ?? null, codeMac(keys[0], target, code), TTL_SEC[purpose]],
   )
   return code
 }
@@ -41,8 +51,9 @@ export async function issueCode(db: Db, purpose: Purpose, target: string, accoun
 /**
  * Checks a typed code against the newest live one for this target. Right:
  * consumed (single use). Wrong: counts a strike; the 5th kills the code.
+ * Every key is tried, so rotating COOKIE_KEYS doesn't kill codes in flight.
  */
-export async function checkCode(db: Db, purpose: Purpose, target: string, code: string) {
+export async function checkCode(db: Db, keys: string[], purpose: Purpose, target: string, code: string) {
   const { rows } = await db.query(
     `select id, secret_hash, account_id from one_time_codes
      where purpose = $1 and target = $2 and consumed_at is null and expires_at > now()
@@ -52,7 +63,7 @@ export async function checkCode(db: Db, purpose: Purpose, target: string, code: 
   )
   const row = rows[0]
   if (!row) return { ok: false as const }
-  const ok = /^\d{6}$/.test(code) && timingSafeEqual(row.secret_hash, sha256(`${target}:${code}`))
+  const ok = /^\d{6}$/.test(code) && keys.some((k) => timingSafeEqual(row.secret_hash, codeMac(k, target, code)))
   // Consume or count in one guarded statement, so two parallel requests with
   // the right code can't both succeed.
   const { rowCount } = await db.query(

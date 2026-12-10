@@ -120,7 +120,7 @@ export function interactions(provider: Provider, config: EigenConfig) {
         return waitMessage(v.retryAfter)
       }
     }
-    const code = await issueCode(db, purpose, target, accountId)
+    const code = await issueCode(db, keys(config), purpose, target, accountId)
     try {
       if ('phone' in key) {
         await sendWhatsAppCode(config, key.phone, code)
@@ -144,7 +144,7 @@ export function interactions(provider: Provider, config: EigenConfig) {
     if (!db) return { error: 'Sign-in is unavailable right now.' }
     const v = await peek(db, LIMITS.otpVerify, target)
     if (!v.allowed) return { error: waitMessage(v.retryAfter) }
-    const result = await checkCode(db, purpose, target, code.trim())
+    const result = await checkCode(db, keys(config), purpose, target, code.trim())
     if (!result.ok) {
       await hit(db, LIMITS.otpVerify, target)
       await audit(db, 'otp_failed', auditCtx(req), { identifier: target, detail: purpose })
@@ -305,19 +305,22 @@ export function interactions(provider: Provider, config: EigenConfig) {
       const live = account && !account.disabled_at ? account : undefined
       await audit(db, 'reset_requested', auditCtx(req), { identifier: who, accountId: live?.id })
 
-      if ('email' in key) {
-        if (live) {
-          const token = await issueLink(db, 'reset_password', key.email, live.id)
-          const mail = resetEmail(`${config.issuer}/reset?token=${token}`)
-          await sendEmail(config, key.email, mail.subject, mail.text, mail.html).catch((err) => console.error('[email]', err.message))
-        }
-        // Same answer whether or not the account exists (MarketX did the same).
-        return void res.send(render({ ok: 'If that email has an account, a reset link is on its way. It works for 15 minutes.' }))
-      }
-      // Phone: same screen either way; the code only arrives if the account exists.
+      // Same answer, same speed, whether or not the account exists: the
+      // sending happens after we reply, and its failures (or a full send
+      // limit) are only logged. Awaiting it would leak existence by timing.
       if (live) {
-        const error = await sendCode(req, 'reset_password', key, live.id)
-        if (error) return void res.status(429).send(render({ bad: error }))
+        const send = 'email' in key
+          ? issueLink(db, 'reset_password', key.email, live.id).then((token) => {
+              const mail = resetEmail(`${config.issuer}/reset?token=${token}`)
+              return sendEmail(config, key.email, mail.subject, mail.text, mail.html)
+            })
+          : sendCode(req, 'reset_password', key, live.id).then((error) => {
+              if (error) console.error('[reset]', error)
+            })
+        send.catch((err) => console.error('[reset]', (err as Error).message))
+      }
+      if ('email' in key) {
+        return void res.send(render({ ok: 'If that email has an account, a reset link is on its way. It works for 15 minutes.' }))
       }
       res.send(pages.phoneResetPage(req.params.uid, key.phone))
     } catch (err) {
@@ -451,6 +454,9 @@ function cookieKey(config: EigenConfig) {
 }
 let devKey: string | undefined
 
+/** Current key first, then older ones still accepted (rotation). */
+const keys = (config: EigenConfig) => (config.cookieKeys?.length ? config.cookieKeys : [cookieKey(config)])
+
 function sign(config: EigenConfig, value: string) {
   const data = Buffer.from(value).toString('base64url')
   return `${data}.${createHmac('sha256', cookieKey(config)).update(data).digest('base64url')}`
@@ -460,7 +466,7 @@ function readSigned(config: EigenConfig, cookieHeader: string | undefined, name:
   const raw = cookieHeader?.split(/;\s*/).find((c) => c.startsWith(`${name}=`))?.slice(name.length + 1)
   const [data, mac] = decodeURIComponent(raw ?? '').split('.')
   if (!data || !mac) return null
-  for (const key of config.cookieKeys?.length ? config.cookieKeys : [cookieKey(config)]) {
+  for (const key of keys(config)) {
     const expected = createHmac('sha256', key).update(data).digest()
     const given = Buffer.from(mac, 'base64url')
     if (given.length === expected.length && timingSafeEqual(given, expected)) {

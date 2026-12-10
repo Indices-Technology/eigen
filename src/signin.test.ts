@@ -128,6 +128,10 @@ const form = (fields: Record<string, string>): RequestInit => ({
 })
 const uidOf = async (res: Response) => (await res.clone().text()).match(/\/interaction\/([\w-]+)/)![1]
 const lastCode = (h: Harness) => h.outbox.at(-1)!.text.match(/\b(\d{6})\b/)![1]
+/** Reset messages are sent after the reply (no timing leak); wait for them. */
+const delivered = async (h: Harness, n: number) => {
+  for (let i = 0; i < 100 && h.outbox.length < n; i++) await new Promise((r) => setTimeout(r, 20))
+}
 const lastLink = (h: Harness) => new URL(h.outbox.at(-1)!.text.match(/https?:\/\/\S+/)![0])
 
 /** Starts an app's sign-in; returns the PKCE verifier and Eigen's first screen. */
@@ -258,6 +262,10 @@ test('code (whatsapp): a new number gets a code, and confirming it creates a ver
   assert.deepEqual(tokens.claims.amr, ['otp'])
   const { rows } = await h.db.query('select count(*)::int as n from accounts')
   assert.equal(rows[0].n, 1)
+  // Stored keyed: a database copy alone can't brute-force the 6 digits.
+  const stored = (await h.db.query('select secret_hash from one_time_codes')).rows[0].secret_hash as Buffer
+  const plain = createHash('sha256').update(`${PHONE}:${lastCode(h)}`).digest()
+  assert.ok(!stored.equals(plain), 'codes must not be stored as a plain hash')
 })
 
 test('code (whatsapp): an existing number signs in to its account; codes are single-use', async (t) => {
@@ -376,6 +384,7 @@ test('reset by email: same answer for unknown emails; the link sets a password a
   const ok = (s: string) => s.match(/role="status">([^<]+)/)?.[1]
   assert.equal(ok(await unknown.text()), ok(await known.text()), 'must not reveal who has an account')
 
+  await delivered(h, 1)
   const link = lastLink(h)
   assert.equal((await h.go(link.href)).status, 200)
   const token = link.searchParams.get('token')!
@@ -396,10 +405,25 @@ test('reset by phone: WhatsApp code + new password signs in', async (t) => {
   await addAccount(h, { phone: PHONE, password: STRONG })
   const { uid, verifier } = await startSignIn(h)
   await h.go(`/interaction/${uid}/forgot`, form({ identifier: PHONE }))
+  await delivered(h, 1)
   const code = lastCode(h)
   assert.equal((await h.go(`/interaction/${uid}/forgot/phone`, form({ phone: PHONE, code, password: 'weak' }))).status, 400)
   const tokens = await finishSignIn(h, await h.go(`/interaction/${uid}/forgot/phone`, form({ phone: PHONE, code, password: 'New-password-2' })), verifier)
   assert.equal(tokens.claims.phone_number, PHONE)
+})
+
+test('reset by phone: a known and an unknown number get the same answer, even with the send limit used up', async (t) => {
+  const h = await harness(t)
+  if (!h) return
+  await addAccount(h, { phone: PHONE, password: STRONG })
+  const { uid } = await startSignIn(h)
+  // Use up the known number's code limit (3 per 15 min) via sign-in codes.
+  for (let i = 0; i < 3; i++) await h.go(`/interaction/${uid}/code`, form({ identifier: PHONE }))
+  const known = await h.go(`/interaction/${uid}/forgot`, form({ identifier: PHONE }))
+  const unknown = await h.go(`/interaction/${uid}/forgot`, form({ identifier: '+2348099999999' }))
+  assert.equal(known.status, unknown.status)
+  const strip = (s: string) => s.replace(/\+234\d+/g, 'PHONE')
+  assert.equal(strip(await known.text()), strip(await unknown.text()), 'the reply must not reveal who has an account')
 })
 
 // ── Google ─────────────────────────────────────────────────────────────────
