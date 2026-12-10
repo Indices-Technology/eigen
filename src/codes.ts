@@ -1,0 +1,92 @@
+import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
+import type { Db } from './accounts.ts'
+
+/**
+ * One-time secrets: 6-digit codes (WhatsApp or email) and emailed links (migration 003).
+ * Only SHA-256 hashes are stored. A fast hash is enough here, unlike
+ * passwords: the secrets are random, short-lived and attempt-limited.
+ */
+
+export type Purpose = 'signin' | 'verify_email' | 'reset_password'
+
+const sha256 = (s: string) => createHash('sha256').update(s).digest()
+
+/** Wrong guesses one code survives. */
+export const MAX_CODE_ATTEMPTS = 5
+
+const TTL_SEC: Record<Purpose, number> = {
+  signin: 10 * 60, // MarketX: 10 minutes
+  reset_password: 15 * 60, // MarketX: 15 minutes
+  verify_email: 24 * 60 * 60, // MarketX: 24 hours
+}
+
+/** A fresh 6-digit code for a phone or email. Earlier unused codes for it stop working. */
+export async function issueCode(db: Db, purpose: Purpose, target: string, accountId?: string) {
+  // crypto.randomInt, not Math.random (which MarketX used): Math.random is
+  // predictable enough that codes could be guessed from earlier ones.
+  const code = String(randomInt(0, 1_000_000)).padStart(6, '0')
+  await db.query(
+    `update one_time_codes set consumed_at = now()
+     where purpose = $1 and target = $2 and consumed_at is null`,
+    [purpose, target],
+  )
+  await db.query(
+    `insert into one_time_codes (purpose, target, account_id, secret_hash, expires_at)
+     values ($1, $2, $3, $4, now() + make_interval(secs => $5))`,
+    [purpose, target, accountId ?? null, sha256(`${target}:${code}`), TTL_SEC[purpose]],
+  )
+  return code
+}
+
+/**
+ * Checks a typed code against the newest live one for this target. Right:
+ * consumed (single use). Wrong: counts a strike; the 5th kills the code.
+ */
+export async function checkCode(db: Db, purpose: Purpose, target: string, code: string) {
+  const { rows } = await db.query(
+    `select id, secret_hash, account_id from one_time_codes
+     where purpose = $1 and target = $2 and consumed_at is null and expires_at > now()
+       and attempts < $3
+     order by created_at desc limit 1`,
+    [purpose, target, MAX_CODE_ATTEMPTS],
+  )
+  const row = rows[0]
+  if (!row) return { ok: false as const }
+  const ok = /^\d{6}$/.test(code) && timingSafeEqual(row.secret_hash, sha256(`${target}:${code}`))
+  // Consume or count in one guarded statement, so two parallel requests with
+  // the right code can't both succeed.
+  const { rowCount } = await db.query(
+    ok
+      ? 'update one_time_codes set consumed_at = now() where id = $1 and consumed_at is null'
+      : 'update one_time_codes set attempts = attempts + 1 where id = $1',
+    [row.id],
+  )
+  return ok && rowCount === 1 ? { ok: true as const, accountId: row.account_id as string | null } : { ok: false as const }
+}
+
+/** A link secret (256 bits), for emails. Returns the token to put in the URL. */
+export async function issueLink(db: Db, purpose: Purpose, target: string, accountId: string) {
+  const token = randomBytes(32).toString('base64url')
+  await db.query(
+    `update one_time_codes set consumed_at = now()
+     where purpose = $1 and account_id = $2 and consumed_at is null`,
+    [purpose, accountId],
+  )
+  await db.query(
+    `insert into one_time_codes (purpose, target, account_id, secret_hash, expires_at)
+     values ($1, $2, $3, $4, now() + make_interval(secs => $5))`,
+    [purpose, target, accountId, sha256(token), TTL_SEC[purpose]],
+  )
+  return token
+}
+
+/** The link's details if it is live; `consume` marks it used in the same step. */
+export async function readLink(db: Db, purpose: Purpose, token: string, { consume = false } = {}) {
+  const { rows } = await db.query(
+    `${consume ? 'update one_time_codes set consumed_at = now()' : 'select account_id, target from one_time_codes'}
+     where purpose = $1 and secret_hash = $2 and consumed_at is null and expires_at > now()
+     ${consume ? 'returning account_id, target' : ''}`,
+    [purpose, sha256(token)],
+  )
+  return rows[0] as { account_id: string; target: string } | undefined
+}

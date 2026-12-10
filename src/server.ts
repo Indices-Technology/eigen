@@ -1,18 +1,22 @@
+import pg from 'pg'
 import { createApp } from './app.ts'
+import { cleanup } from './cleanup.ts'
+import { configFromEnv } from './config.ts'
 
-const issuer = process.env.ISSUER
-if (!issuer) throw new Error('ISSUER is not set (see .env.example, ADR-0003)')
-
-// ADR-0006. A JSON Web Key Set of private signing keys, from `npm run keygen`.
-let jwks
-try {
-  jwks = process.env.JWKS ? JSON.parse(process.env.JWKS) : undefined
-} catch {
-  // Never echo the value: it is the private key.
-  throw new Error('JWKS is not valid JSON. Regenerate it with `npm run keygen`.')
-}
+// The app's pool may use Neon's -pooler URL: nothing here relies on
+// per-connection state. Migrations and tests must not (see .env.example).
+const db = process.env.DATABASE_URL ? new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 10 }) : undefined
+const config = configFromEnv(process.env, db)
 
 const port = Number(process.env.PORT) || 4200
-createApp({ issuer, jwks }).listen(port, () => {
-  console.log(`Eigen listening on :${port} as ${issuer}`)
+createApp(config).listen(port, () => {
+  console.log(`Eigen listening on :${port} as ${config.issuer}`)
 })
+
+// Expired codes, sessions and counters, hourly. Safe on every instance at
+// once: the deletes are idempotent.
+if (db) {
+  const run = () => cleanup(db).catch((err) => console.error('[cleanup]', err.message))
+  setInterval(run, 60 * 60 * 1000).unref()
+  run()
+}

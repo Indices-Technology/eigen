@@ -30,6 +30,26 @@ Eigen supports three methods:
 
 Facebook and TikTok login are not carried over.
 
+**Update 2026-12-10.** Point 2 became **sign-in codes to a phone or an
+email**: one screen, the code goes by WhatsApp to a phone and by email to an
+email address (MarketX also signed people in with emailed checkout codes).
+Codes are 6 digits from `crypto.randomInt`, stored only as a SHA-256 hash,
+valid 10 minutes, dead after 5 wrong tries or when a newer one is sent.
+Confirming a code for an unknown phone or email creates the account, as
+MarketX did. Password rules are MarketX's: 12+ characters, upper, lower,
+digit, symbol, not a common password.
+
+### Pre-account hijacking
+
+An attacker could sign up with a victim's email (never confirming it) and set
+a password, then wait for the victim to arrive by Google or a code and share
+the account. So when someone proves an email or phone (Google with a verified
+email, or a confirmed code) that sits on an account where it was never
+verified, Eigen first removes the password and the account's other,
+unverified identifier, and signs out every session. If the other identifier
+*is* verified, two real people claim one account: Eigen refuses and points
+to support.
+
 ### Account linking rules
 
 - A provider identity is stored as (`provider`, `subject`) in `identities`,

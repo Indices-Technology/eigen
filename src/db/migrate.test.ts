@@ -25,8 +25,8 @@ test('lists only .sql files, in lexical order', async () => {
 test('applies the real migrations to an empty database', async (t) => {
   const db = await testSchema(t)
   if (!db) return
-  assert.deepEqual(await migrate(db.client), ['001_accounts.sql', '002_oidc_store.sql'])
-  for (const table of ['accounts', 'identities', 'oidc_payloads']) {
+  assert.deepEqual(await migrate(db.client), ['001_accounts.sql', '002_oidc_store.sql', '003_auth.sql'])
+  for (const table of ['accounts', 'identities', 'oidc_payloads', 'one_time_codes', 'rate_limits', 'audit_events']) {
     assert.ok(await tableExists(db.client, table), `${table} missing`)
   }
 })

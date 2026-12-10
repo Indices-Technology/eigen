@@ -1,0 +1,99 @@
+import pg from 'pg'
+import { normalizeIdentifier } from '../src/accounts.ts'
+
+/**
+ * One-time copy of MarketX accounts into Eigen (plan step 7, ADR-0002/0004).
+ *
+ *   MARKETX_DATABASE_URL=... node --env-file=.env scripts/import-marketx.ts          report only
+ *   MARKETX_DATABASE_URL=... node --env-file=.env scripts/import-marketx.ts --apply  write to DATABASE_URL
+ *
+ * Reads MarketX, never writes it. Safe to rerun: existing Eigen rows are left
+ * alone (on conflict do nothing), so it only ever adds accounts.
+ *
+ * What carries over: id (so `sub` = Profile.id everywhere), email, phone,
+ * verification times, the argon2 password hash (same parameters, ADR-0004).
+ * What doesn't: usernames, roles, bans (they stay in MarketX, ADR-0002), and
+ * Google links (MarketX never stored Google's `sub`; ADR-0004 links on first
+ * Google sign-in by verified email).
+ */
+
+const PLACEHOLDER_EMAIL = /@phone\.marketx\.africa$/i
+
+interface Profile {
+  id: string
+  email: string
+  email_verified: boolean
+  email_verified_at: Date | null
+  phone: string | null
+  phone_verified: boolean
+  phone_verified_at: Date | null
+  password_hash: string
+  created_at: Date
+  isDemo: boolean
+}
+
+export function toAccount(p: Profile) {
+  const email = PLACEHOLDER_EMAIL.test(p.email) ? null : p.email.trim().toLowerCase()
+  const phoneKey = p.phone ? normalizeIdentifier(p.phone) : null
+  const phone = phoneKey && 'phone' in phoneKey ? phoneKey.phone : null
+  return {
+    id: p.id,
+    email,
+    email_verified_at: email ? (p.email_verified_at ?? (p.email_verified ? p.created_at : null)) : null,
+    phone,
+    phone_verified_at: phone ? (p.phone_verified_at ?? (p.phone_verified ? p.created_at : null)) : null,
+    password_hash: p.password_hash || null,
+    created_at: p.created_at,
+    // Why a row is skipped or changed, for the report.
+    problem: !email && !phone ? 'no real email and no usable phone' : null,
+    note: p.phone && !phone ? `phone "${p.phone}" is not E.164, dropped` : null,
+  }
+}
+
+if (import.meta.main) {
+  const apply = process.argv.includes('--apply')
+  const source = new pg.Client({ connectionString: process.env.MARKETX_DATABASE_URL })
+  await source.connect()
+  const { rows } = await source.query<Profile>(
+    `select id, email, email_verified, email_verified_at, phone, phone_verified,
+            phone_verified_at, password_hash, created_at, "isDemo"
+     from "Profile" order by created_at`,
+  )
+  await source.end()
+
+  const accounts = rows.map((p) => ({ ...toAccount(p), demo: p.isDemo }))
+  const ok = accounts.filter((a) => !a.problem)
+  const skipped = accounts.filter((a) => a.problem)
+  console.log(`MarketX profiles: ${rows.length}`)
+  console.log(`  importable:   ${ok.length} (email ${ok.filter((a) => a.email).length}, phone ${ok.filter((a) => a.phone).length}, both ${ok.filter((a) => a.email && a.phone).length})`)
+  console.log(`  demo flagged: ${accounts.filter((a) => a.demo).length} (imported like any other)`)
+  console.log(`  skipped:      ${skipped.length}`)
+  for (const a of skipped) console.log(`    ${a.id}: ${a.problem}`)
+  for (const a of accounts.filter((a) => a.note)) console.log(`    note ${a.id}: ${a.note}`)
+
+  if (!apply) {
+    console.log('\nReport only. Rerun with --apply to write to DATABASE_URL.')
+  } else {
+    const target = new pg.Client({ connectionString: process.env.DATABASE_URL })
+    await target.connect()
+    try {
+      await target.query('begin')
+      let inserted = 0
+      for (const a of ok) {
+        const r = await target.query(
+          `insert into accounts (id, email, email_verified_at, phone, phone_verified_at, password_hash, created_at)
+           values ($1, $2, $3, $4, $5, $6, $7) on conflict (id) do nothing`,
+          [a.id, a.email, a.email_verified_at, a.phone, a.phone_verified_at, a.password_hash, a.created_at],
+        )
+        inserted += r.rowCount ?? 0
+      }
+      await target.query('commit')
+      console.log(`\nInserted ${inserted}; ${ok.length - inserted} already present.`)
+    } catch (err) {
+      await target.query('rollback').catch(() => {})
+      throw err
+    } finally {
+      await target.end()
+    }
+  }
+}

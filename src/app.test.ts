@@ -43,6 +43,29 @@ test('/jwks publishes the public half of our key and never the private part', as
   assert.match(key.kid, /^[\w-]{43}$/, 'kid should be the RFC 7638 thumbprint')
 })
 
-test('an https (real) issuer refuses to start without keys', () => {
-  assert.throws(() => createProvider('https://accounts.indicestech.com'), /JWKS is not set/)
+test('an https (real) issuer refuses to start with any dev fallback, and names each one', () => {
+  assert.throws(
+    () => createProvider({ issuer: 'https://accounts.indicestech.com' }),
+    /JWKS.*DATABASE_URL.*COOKIE_KEYS.*WHATSAPP.*RESEND/,
+  )
+})
+
+test('pages carry the security headers', async (t) => {
+  const res = await fetch(`${await start(t)}/`)
+  const csp = res.headers.get('content-security-policy') ?? ''
+  assert.match(csp, /default-src 'none'/)
+  assert.match(csp, /frame-ancestors 'none'/)
+  assert.doesNotMatch(csp, /script-src/, 'no scripts allowed at all')
+  assert.equal(res.headers.get('x-frame-options'), 'DENY')
+  assert.equal(res.headers.get('referrer-policy'), 'no-referrer')
+  assert.equal(res.headers.get('cache-control'), 'no-store')
+  assert.equal(res.headers.get('x-powered-by'), null)
+})
+
+test('a form post from another site is refused', async (t) => {
+  const res = await fetch(`${await start(t)}/account/signout-everywhere`, {
+    method: 'POST',
+    headers: { origin: 'https://evil.example' },
+  })
+  assert.equal(res.status, 403)
 })
