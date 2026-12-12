@@ -8,7 +8,7 @@ import pg from 'pg'
  * Applies the numbered .sql files in migrations/ that this database has not
  * seen yet. ADR-0002.
  *
- *   npm run migrate        (uses DATABASE_URL; use the direct host, not -pooler)
+ *   npm run migrate        (uses DIRECT_DATABASE_URL, else DATABASE_URL; must be the direct host, not -pooler)
  */
 
 export const MIGRATIONS_DIR = fileURLToPath(new URL('../../migrations/', import.meta.url))
@@ -91,7 +91,7 @@ export async function migrate(client: pg.ClientBase, dir = MIGRATIONS_DIR): Prom
 }
 
 if (import.meta.main) {
-  const client = new pg.Client({ connectionString: process.env.DATABASE_URL })
+  const client = new pg.Client({ connectionString: process.env.DIRECT_DATABASE_URL ?? process.env.DATABASE_URL })
   await client.connect()
   try {
     const applied = await migrate(client)
