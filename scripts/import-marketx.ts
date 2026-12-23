@@ -79,16 +79,27 @@ if (import.meta.main) {
     try {
       await target.query('begin')
       let inserted = 0
+      const clashes: string[] = []
       for (const a of ok) {
+        // Any conflict skips the row: same id = already imported (or created
+        // through Eigen and mirrored into MarketX with this id); same email or
+        // phone under another id = two accounts for one person, sorted by hand.
         const r = await target.query(
           `insert into accounts (id, email, email_verified_at, phone, phone_verified_at, password_hash, created_at)
-           values ($1, $2, $3, $4, $5, $6, $7) on conflict (id) do nothing`,
+           values ($1, $2, $3, $4, $5, $6, $7) on conflict do nothing`,
           [a.id, a.email, a.email_verified_at, a.phone, a.phone_verified_at, a.password_hash, a.created_at],
         )
-        inserted += r.rowCount ?? 0
+        if (r.rowCount) inserted++
+        else if (!(await target.query('select 1 from accounts where id = $1', [a.id])).rowCount) {
+          clashes.push(`${a.id} (${a.email ?? a.phone})`)
+        }
       }
       await target.query('commit')
-      console.log(`\nInserted ${inserted}; ${ok.length - inserted} already present.`)
+      console.log(`\nInserted ${inserted}; ${ok.length - inserted - clashes.length} already present.`)
+      if (clashes.length) {
+        console.log(`NOT imported, email/phone already on a different Eigen account (${clashes.length}):`)
+        for (const c of clashes) console.log(`    ${c}`)
+      }
     } catch (err) {
       await target.query('rollback').catch(() => {})
       throw err
