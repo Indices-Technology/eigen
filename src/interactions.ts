@@ -45,15 +45,17 @@ export function interactions(provider: Provider, config: EigenConfig) {
   /** The interaction this browser is in, or a friendly dead end. */
   async function details(req: Request, res: Response) {
     try {
-      return await provider.interactionDetails(req, res)
+      const d = await provider.interactionDetails(req, res)
+      res.locals.app = await appFor(provider, d.params.client_id)
+      return d
     } catch {
       res.status(400).send(pages.messagePage('This sign-in has expired', 'Go back to the app and tap Sign in again.'))
       return null
     }
   }
 
-  const login = (uid: string, v: Partial<pages.LoginView> = {}) =>
-    pages.loginPage({ uid, tab: 'code', google: Boolean(google), ...v })
+  const login = (res: Response, uid: string, v: Partial<pages.LoginView> = {}) =>
+    pages.loginPage({ uid, tab: 'code', google: Boolean(google), app: res.locals.app, ...v })
 
   // ── Entry ────────────────────────────────────────────────────────────────
 
@@ -63,7 +65,7 @@ export function interactions(provider: Provider, config: EigenConfig) {
       if (!d) return
       if (d.prompt.name === 'consent') return void (await grantConsent(provider, d, req, res))
       const tab = req.query.tab === 'password' ? 'password' : 'code'
-      res.send(login(req.params.uid, { tab }))
+      res.send(login(res, req.params.uid, { tab }))
     } catch (err) {
       next(err)
     }
@@ -76,7 +78,7 @@ export function interactions(provider: Provider, config: EigenConfig) {
       if (!(await details(req, res))) return
       const identifier = field(req, 'identifier').slice(0, 254)
       const password = field(req, 'password')
-      const render: Html = (msg) => login(req.params.uid, { tab: 'password', identifier, msg })
+      const render: Html = (msg) => login(res, req.params.uid, { tab: 'password', identifier, msg })
       const key = normalizeIdentifier(identifier)
       const who = key ? ('email' in key ? key.email : key.phone) : identifier.toLowerCase()
       if (!db) return void res.status(401).send(render({ bad: 'That email, phone or password is not right.' }))
@@ -160,12 +162,12 @@ export function interactions(provider: Provider, config: EigenConfig) {
       const typed = field(req, 'identifier').slice(0, 254)
       const key = normalizeIdentifier(typed)
       if (!key) {
-        return void res.status(400).send(login(req.params.uid, { identifier: typed, msg: { bad: 'Enter a phone number like 0801 234 5678, or an email.' } }))
+        return void res.status(400).send(login(res, req.params.uid, { identifier: typed, msg: { bad: 'Enter a phone number like 0801 234 5678, or an email.' } }))
       }
       const existing = db && (await findByIdentifier(db, key))
       const error = await sendCode(req, 'signin', key, existing?.id)
-      if (error) return void res.status(429).send(login(req.params.uid, { identifier: typed, msg: { bad: error } }))
-      res.send(pages.codePage(req.params.uid, targetOf(key)))
+      if (error) return void res.status(429).send(login(res, req.params.uid, { identifier: typed, msg: { bad: error } }))
+      res.send(pages.codePage(req.params.uid, targetOf(key), undefined, res.locals.app))
     } catch (err) {
       next(err)
     }
@@ -178,7 +180,7 @@ export function interactions(provider: Provider, config: EigenConfig) {
       if (!key) return void res.redirect(303, `/interaction/${req.params.uid}`)
       const target = targetOf(key)
       const kind = 'email' in key ? 'email' : 'phone'
-      const render: Html = (msg) => pages.codePage(req.params.uid, target, msg)
+      const render: Html = (msg) => pages.codePage(req.params.uid, target, msg, res.locals.app)
       const result = await verifyCode(req, 'signin', target, field(req, 'code'))
       if ('error' in result) return void res.status(400).send(render({ bad: result.error }))
 
@@ -232,7 +234,7 @@ export function interactions(provider: Provider, config: EigenConfig) {
   router.get('/:uid/signup', async (req, res, next) => {
     try {
       if (!(await details(req, res))) return
-      res.send(pages.signupPage(req.params.uid))
+      res.send(pages.signupPage(req.params.uid, { app: res.locals.app }))
     } catch (err) {
       next(err)
     }
@@ -243,7 +245,7 @@ export function interactions(provider: Provider, config: EigenConfig) {
       if (!(await details(req, res)) || !db) return
       const email = field(req, 'email').slice(0, 254)
       const password = field(req, 'password')
-      const render = (bad: string) => pages.signupPage(req.params.uid, { email, msg: { bad } })
+      const render = (bad: string) => pages.signupPage(req.params.uid, { email, msg: { bad }, app: res.locals.app })
       const key = normalizeIdentifier(email)
       if (!key || !('email' in key)) return void res.status(400).send(render('Enter a valid email address.'))
       const problem = passwordProblem(password)
@@ -283,7 +285,7 @@ export function interactions(provider: Provider, config: EigenConfig) {
   router.get('/:uid/forgot', async (req, res, next) => {
     try {
       if (!(await details(req, res))) return
-      res.send(pages.forgotPage(req.params.uid))
+      res.send(pages.forgotPage(req.params.uid, { app: res.locals.app }))
     } catch (err) {
       next(err)
     }
@@ -293,7 +295,7 @@ export function interactions(provider: Provider, config: EigenConfig) {
     try {
       if (!(await details(req, res)) || !db) return
       const identifier = field(req, 'identifier').slice(0, 254)
-      const render = (msg: { bad?: string; ok?: string }) => pages.forgotPage(req.params.uid, { identifier, msg })
+      const render = (msg: { bad?: string; ok?: string }) => pages.forgotPage(req.params.uid, { identifier, msg, app: res.locals.app })
       const key = normalizeIdentifier(identifier)
       if (!key) return void res.status(400).send(render({ bad: 'Enter your email or phone number.' }))
       const who = 'email' in key ? key.email : key.phone
@@ -322,7 +324,7 @@ export function interactions(provider: Provider, config: EigenConfig) {
       if ('email' in key) {
         return void res.send(render({ ok: 'If that email has an account, a reset link is on its way. It works for 15 minutes.' }))
       }
-      res.send(pages.phoneResetPage(req.params.uid, key.phone))
+      res.send(pages.phoneResetPage(req.params.uid, key.phone, undefined, res.locals.app))
     } catch (err) {
       next(err)
     }
@@ -333,7 +335,7 @@ export function interactions(provider: Provider, config: EigenConfig) {
       if (!(await details(req, res)) || !db) return
       const key = normalizeIdentifier(field(req, 'phone'))
       if (!key || !('phone' in key)) return void res.redirect(303, `/interaction/${req.params.uid}/forgot`)
-      const render: Html = (msg) => pages.phoneResetPage(req.params.uid, key.phone, msg)
+      const render: Html = (msg) => pages.phoneResetPage(req.params.uid, key.phone, msg, res.locals.app)
       const password = field(req, 'password')
       // Check the password first: a rejected password must not burn the code.
       const problem = passwordProblem(password)
@@ -366,8 +368,9 @@ export function googleReturn(provider: Provider, config: EigenConfig) {
       if (!flow || !config.google || !db) {
         return void res.status(400).send(pages.messagePage('This sign-in has expired', 'Go back to the app and tap Sign in again.'))
       }
+      const app = await provider.Interaction.find(flow.uid).then((i) => appFor(provider, i?.params.client_id)).catch(() => undefined)
       const back = (bad: string) =>
-        res.status(400).send(pages.loginPage({ uid: flow.uid, tab: 'code', google: true, msg: { bad } }))
+        res.status(400).send(pages.loginPage({ uid: flow.uid, tab: 'code', google: true, app, msg: { bad } }))
       if (req.query.error) {
         // access_denied = the person pressed Cancel; anything else is a fault to look into.
         const detail = `${req.query.error}: ${String(req.query.error_description ?? '').slice(0, 200)}`
@@ -478,4 +481,11 @@ function readSigned(config: EigenConfig, cookieHeader: string | undefined, name:
     }
   }
   return null
+}
+
+/** Name and logo of the app asking (client_name / logo_uri), for the page header. */
+async function appFor(provider: Provider, clientId: unknown): Promise<pages.App | undefined> {
+  const client = typeof clientId === 'string' ? await provider.Client.find(clientId) : undefined
+  if (!client) return undefined
+  return { name: (client.clientName as string | undefined) ?? client.clientId, logo: client.logoUri as string | undefined }
 }

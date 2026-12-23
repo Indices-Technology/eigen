@@ -13,8 +13,13 @@ export const CSS = `
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 main{max-width:400px;margin:0 auto;padding:48px 16px}
 .brand{display:flex;align-items:center;gap:10px;font-weight:700;margin-bottom:32px}
-.brand i{width:28px;height:28px;border-radius:8px;background:var(--ink);display:inline-block;position:relative}
-.brand i:after{content:"";position:absolute;inset:9px;border-radius:50%;background:var(--accent)}
+.brand.pair{gap:14px}
+.mark{width:30px;height:34px;flex:none}
+.pair .mark{width:40px;height:45px}
+.arrow{width:22px;height:22px;color:var(--muted);flex:none}
+.app{width:44px;height:44px;border-radius:12px;flex:none;object-fit:contain}
+.tile{display:flex;align-items:center;justify-content:center;background:var(--ink);color:#fff;font-weight:800;font-size:20px}
+.dot{color:#2f6bea}
 h1{font-size:26px;line-height:1.2;margin:0 0 6px}
 .sub{color:var(--muted);margin:0 0 28px}
 label{display:block;margin:0 0 16px;font-weight:600;font-size:14px}
@@ -44,14 +49,32 @@ footer{margin-top:40px;color:var(--muted);font-size:12px;text-align:center}
 
 const GOOGLE_ICON = `<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>`
 
-export function layout(title: string, body: string) {
+/** The Indices mark: a rounded top slab over four chevrons, drawn as SVG (no text). */
+const MARK = `<svg class="mark" viewBox="0 0 100 112" aria-hidden="true"><g fill="none" stroke="#1c1b1a" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"><path d="M50 6 92 27 50 48 8 27Z" fill="#1c1b1a"/>${[0, 1, 2, 3].map((i) => `<path d="M8 ${41 + 15 * i} 50 ${62 + 15 * i} 92 ${41 + 15 * i}"/>`).join('')}</g></svg>`
+const ARROW = `<svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+
+/** The app someone is signing in to (OIDC client_name / logo_uri). */
+export interface App {
+  name: string
+  logo?: string
+}
+
+function header(app?: App) {
+  if (!app) return `<div class="brand">${MARK}<span>Indices Account<span class="dot">.</span></span></div>`
+  const logo = app.logo
+    ? `<img class="app" src="${esc(app.logo)}" alt="${esc(app.name)}" width="44" height="44">`
+    : `<span class="app tile" aria-label="${esc(app.name)}">${esc(app.name.slice(0, 1).toUpperCase())}</span>`
+  return `<div class="brand pair">${MARK}${ARROW}${logo}</div>`
+}
+
+export function layout(title: string, body: string, app?: App) {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
 <title>${esc(title)} · Indices Account</title>
 <link rel="stylesheet" href="/assets/eigen.css">
 </head><body><main>
-<div class="brand"><i></i>Indices Account</div>
+${header(app)}
 ${body}
 <footer>One account for every Indices app</footer>
 </main></body></html>`
@@ -66,6 +89,7 @@ export interface LoginView {
   google: boolean
   identifier?: string
   msg?: { bad?: string; ok?: string }
+  app?: App
 }
 
 export function loginPage(v: LoginView) {
@@ -84,17 +108,17 @@ export function loginPage(v: LoginView) {
       <p class="note">Phones get the code on WhatsApp, emails by email. New here? We create your account when you confirm the code.</p>`
   return layout('Sign in', `
     <h1>Sign in</h1>
-    <p class="sub">Use your Indices account to continue.</p>
+    <p class="sub">Use your Indices Account to continue${v.app ? ` to <strong>${esc(v.app.name)}</strong>` : ''}.</p>
     ${alert(v.msg)}
     ${v.google ? `<a class="button secondary google" href="${base}/google">${GOOGLE_ICON}Continue with Google</a><div class="or">or</div>` : ''}
     <nav class="tabs">
       <a href="${base}?tab=code" class="${v.tab === 'code' ? 'on' : ''}">Sign-in code</a>
       <a href="${base}?tab=password" class="${v.tab === 'password' ? 'on' : ''}">Password</a>
     </nav>
-    ${form}`)
+    ${form}`, v.app)
 }
 
-export function codePage(uid: string, target: string, msg?: { bad?: string; ok?: string }) {
+export function codePage(uid: string, target: string, msg?: { bad?: string; ok?: string }, app?: App) {
   const base = `/interaction/${esc(uid)}`
   const email = target.includes('@')
   return layout('Enter code', `
@@ -110,10 +134,10 @@ export function codePage(uid: string, target: string, msg?: { bad?: string; ok?:
       <input type="hidden" name="identifier" value="${esc(target)}">
       <button type="submit" class="secondary">Send a new code</button>
     </form>
-    <div class="links center"><a href="${base}?tab=code">Use a different ${email ? 'email' : 'number'}</a></div>`)
+    <div class="links center"><a href="${base}?tab=code">Use a different ${email ? 'email' : 'number'}</a></div>`, app)
 }
 
-export function signupPage(uid: string, v: { email?: string; msg?: { bad?: string } } = {}) {
+export function signupPage(uid: string, v: { email?: string; msg?: { bad?: string }; app?: App } = {}) {
   const base = `/interaction/${esc(uid)}`
   return layout('Create account', `
     <h1>Create your account</h1>
@@ -125,10 +149,10 @@ export function signupPage(uid: string, v: { email?: string; msg?: { bad?: strin
       <p class="note">At least 12 characters, with a capital letter, a small letter, a number and a symbol.</p>
       <button type="submit">Create account</button>
     </form>
-    <div class="links center"><a href="${base}">I already have an account</a></div>`)
+    <div class="links center"><a href="${base}">I already have an account</a></div>`, v.app)
 }
 
-export function forgotPage(uid: string, v: { identifier?: string; msg?: { bad?: string; ok?: string } } = {}) {
+export function forgotPage(uid: string, v: { identifier?: string; msg?: { bad?: string; ok?: string }; app?: App } = {}) {
   const base = `/interaction/${esc(uid)}`
   return layout('Reset password', `
     <h1>Reset your password</h1>
@@ -138,10 +162,10 @@ export function forgotPage(uid: string, v: { identifier?: string; msg?: { bad?: 
       <label>Email or phone<input name="identifier" autocomplete="username" required autofocus value="${esc(v.identifier)}"></label>
       <button type="submit">Continue</button>
     </form>
-    <div class="links center"><a href="${base}">Back to sign in</a></div>`)
+    <div class="links center"><a href="${base}">Back to sign in</a></div>`, v.app)
 }
 
-export function phoneResetPage(uid: string, phone: string, msg?: { bad?: string; ok?: string }) {
+export function phoneResetPage(uid: string, phone: string, msg?: { bad?: string; ok?: string }, app?: App) {
   const base = `/interaction/${esc(uid)}`
   return layout('Reset password', `
     <h1>Choose a new password</h1>
@@ -152,7 +176,7 @@ export function phoneResetPage(uid: string, phone: string, msg?: { bad?: string;
       <label>Code<input name="code" class="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required autofocus></label>
       <label>New password<input name="password" type="password" autocomplete="new-password" minlength="12" required></label>
       <button type="submit">Save and sign in</button>
-    </form>`)
+    </form>`, app)
 }
 
 export function resetLinkPage(token: string, msg?: { bad?: string }) {

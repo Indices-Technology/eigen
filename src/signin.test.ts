@@ -113,6 +113,8 @@ async function harness(t: TestContext): Promise<Harness | null> {
     google: { clientId: 'eigen', clientSecret: 'google-secret', server: google.base },
     clients: [{
       client_id: 'app',
+      client_name: 'Test App',
+      logo_uri: 'https://app.example/logo.svg',
       token_endpoint_auth_method: 'none', // public client: PKCE is its proof
       redirect_uris: [REDIRECT],
       grant_types: ['authorization_code', 'refresh_token'],
@@ -173,6 +175,17 @@ async function addAccount(h: Harness, a: { email?: string; phone?: string; passw
   )
   return rows[0].id as string
 }
+
+test('header: sign-in pages show the Indices mark, an arrow and the app signing in', async (t) => {
+  const h = await harness(t)
+  if (!h) return
+  const { page } = await startSignIn(h)
+  const html = await page.text()
+  assert.match(html, /class="mark"/)
+  assert.match(html, /<img class="app" src="https:\/\/app\.example\/logo\.svg" alt="Test App"/)
+  assert.match(html, /continue to <strong>Test App<\/strong>/)
+  assert.match(page.headers.get('content-security-policy') ?? '', /img-src 'self' data: https:\/\/app\.example\/logo\.svg;/)
+})
 
 // ── Password ───────────────────────────────────────────────────────────────
 

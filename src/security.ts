@@ -23,10 +23,15 @@ export function securityHeaders(issuer: string, clients: ClientMetadata[]) {
     }
   }
   const formAction = ["'self'", ...origins].join(' ')
+  // Each app's logo (client logo_uri), shown on its sign-in screens: the exact
+  // https URL only, not the app's whole site.
+  const logos = clients
+    .map((c) => c.logo_uri)
+    .filter((u): u is string => typeof u === 'string' && u.startsWith('https://') && !/[\s;,']/.test(u))
   const csp = [
     "default-src 'none'",
     "style-src 'self'",
-    "img-src 'self' data:",
+    ["img-src 'self' data:", ...logos].join(' '),
     `form-action ${formAction}`,
     "frame-ancestors 'none'",
     "base-uri 'none'",
