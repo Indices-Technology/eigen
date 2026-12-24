@@ -1,3 +1,4 @@
+import { securityHeaders } from './security.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { AddressInfo } from 'node:net'
@@ -68,4 +69,15 @@ test('a form post from another site is refused', async (t) => {
     headers: { origin: 'https://evil.example' },
   })
   assert.equal(res.status, 403)
+})
+
+test('form-action lets sign-in return to web apps and to native apps by their scheme, never "null"', () => {
+  let csp = ''
+  const res = { set: (h: Record<string, string>) => (csp = h['Content-Security-Policy']) }
+  securityHeaders('https://accounts.example', [
+    { client_id: 'web', redirect_uris: ['https://shop.example/callback'] },
+    { client_id: 'mobile', redirect_uris: ['com.example.app:/oauth'] },
+  ])({} as never, res as never, () => {})
+  assert.match(csp, /form-action 'self' https:\/\/shop\.example com\.example\.app:;/)
+  assert.doesNotMatch(csp, /\bnull\b/)
 })

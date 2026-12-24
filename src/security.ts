@@ -16,9 +16,13 @@ export function securityHeaders(issuer: string, clients: ClientMetadata[]) {
   for (const c of clients) {
     for (const uri of [...(c.redirect_uris ?? []), ...((c.post_logout_redirect_uris as string[]) ?? [])]) {
       try {
-        origins.add(new URL(uri).origin)
+        const u = new URL(uri)
+        // Web apps: their origin. Native apps (ADR-0005) return to a custom
+        // scheme (com.indicestech.marketx:/oauth), whose origin is "null":
+        // allow the scheme itself, or Chrome blocks the hop back into the app.
+        origins.add(u.protocol === 'https:' || u.protocol === 'http:' ? u.origin : u.protocol)
       } catch {
-        // custom-scheme URIs (com.indicestech.marketx:/...) have no web origin
+        // not a URL; oidc-provider rejects the client anyway
       }
     }
   }

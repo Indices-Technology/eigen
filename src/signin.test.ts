@@ -18,6 +18,7 @@ import { generateSigningKey } from './keygen.ts'
 
 const EIGEN = 'http://localhost:4200' // Eigen's issuer in tests
 const REDIRECT = 'http://localhost:9999/callback' // the app
+const NATIVE = 'com.example.app:/oauth' // a mobile app's return address
 const STRONG = 'Correct-horse-1'
 const PHONE = '+2348012345678'
 const b64url = (b: Buffer) => b.toString('base64url')
@@ -92,7 +93,7 @@ function browser(eigenBase: string): Browser {
       else jar.set(pair.slice(0, i), pair.slice(i + 1))
     }
     const location = res.headers.get('location')
-    if (location && !location.startsWith(REDIRECT)) return go(location, {}, url, hops + 1)
+    if (location && !location.startsWith(REDIRECT) && !location.startsWith(NATIVE)) return go(location, {}, url, hops + 1)
     return res
   }
   return (url, init) => go(url, init)
@@ -117,7 +118,14 @@ async function harness(t: TestContext): Promise<Harness | null> {
       logo_uri: 'https://app.example/logo.svg',
       token_endpoint_auth_method: 'none', // public client: PKCE is its proof
       redirect_uris: [REDIRECT],
+      post_logout_redirect_uris: [REDIRECT + '/signed-out'],
       grant_types: ['authorization_code', 'refresh_token'],
+    }, {
+      // Like marketx-mobile: a native app whose code is redeemed by its server.
+      client_id: 'native',
+      client_secret: 'native-secret',
+      application_type: 'native',
+      redirect_uris: [NATIVE],
     }],
   }) as unknown as http.RequestListener)
   return { base, db: db.client, outbox, google, go: browser(base) }
@@ -523,4 +531,68 @@ test('logout: the sign-out page is ours and signs the browser out', async (t) =>
   const done = await h.go(action, form({ xsrf, logout: 'yes' }))
   assert.match(await done.text(), /You are signed out/)
   assert.match(await (await h.go('/')).text(), /To sign in, open the app/)
+})
+
+test('logout from an app: client_id + registered return address, no ID token, lands back in the app signed out', async (t) => {
+  const h = await harness(t)
+  if (!h) return
+  await addAccount(h, { email: 'ada@example.com', password: STRONG })
+  const { uid, verifier } = await startSignIn(h)
+  await finishSignIn(h, await h.go(`/interaction/${uid}/login`, form({ identifier: 'ada@example.com', password: STRONG })), verifier)
+  // What MarketX sends (openid-client buildEndSessionUrl): client_id + post_logout_redirect_uri.
+  const page = await h.go('/session/end?client_id=app&post_logout_redirect_uri=' + encodeURIComponent(REDIRECT + '/signed-out'))
+  const html = await page.text()
+  assert.match(html, /Sign out\?/)
+  const action = html.match(/action="([^"]+)"/)![1]
+  const xsrf = html.match(/name="xsrf" value="([^"]+)"/)![1]
+  const done = await h.go(action, form({ xsrf, logout: 'yes' }))
+  assert.equal(done.headers.get('location'), REDIRECT + '/signed-out', 'back to the app')
+  assert.match(await (await h.go('/')).text(), /To sign in, open the app/, 'Eigen session ended')
+  // An address the app never registered is refused, so sign-out can't be used to bounce people elsewhere.
+  const evil = await h.go('/session/end?client_id=app&post_logout_redirect_uri=' + encodeURIComponent('https://evil.example/'))
+  assert.equal(evil.status, 400)
+})
+
+test('mobile app: browser step in the app, code redeemed by its server exactly as MarketX does', async (t) => {
+  const h = await harness(t)
+  if (!h) return
+  const client = await import('openid-client')
+  const id = await addAccount(h, { email: 'ada@example.com', password: STRONG })
+
+  /** The app (flutter_appauth): PKCE + state + nonce, prompt=login, system browser. Returns what it posts to MarketX. */
+  const appSignIn = async () => {
+    const verifier = client.randomPKCECodeVerifier()
+    const nonce = client.randomNonce()
+    const state = client.randomState()
+    const params = new URLSearchParams({
+      client_id: 'native', response_type: 'code', redirect_uri: NATIVE, scope: 'openid email phone', state, nonce, prompt: 'login',
+      code_challenge: await client.calculatePKCECodeChallenge(verifier), code_challenge_method: 'S256',
+    })
+    const uid = await uidOf(await h.go(`/auth?${params}`))
+    const back = new URL((await h.go(`/interaction/${uid}/login`, form({ identifier: 'ada@example.com', password: STRONG }))).headers.get('location')!)
+    assert.equal(back.protocol + back.pathname, NATIVE)
+    assert.equal(back.searchParams.get('state'), state, 'state comes back for the app to check')
+    return { code: back.searchParams.get('code')!, verifier, nonce }
+  }
+
+  // MarketX (server/utils/auth/eigen.ts eigenNativeExchange): only code, verifier and nonce arrive.
+  const config = new client.Configuration(
+    { issuer: EIGEN, token_endpoint: `${h.base}/token`, jwks_uri: `${h.base}/jwks`, authorization_response_iss_parameter_supported: true, id_token_signing_alg_values_supported: ['ES256'] },
+    'native', undefined, client.ClientSecretBasic('native-secret'),
+  )
+  client.allowInsecureRequests(config)
+  const exchange = ({ code, verifier, nonce }: { code: string; verifier: string; nonce: string }) => {
+    const current = new URL(NATIVE)
+    current.searchParams.set('code', code)
+    current.searchParams.set('iss', config.serverMetadata().issuer)
+    return client.authorizationCodeGrant(config, current, { pkceCodeVerifier: verifier, expectedState: client.skipStateCheck, expectedNonce: nonce, idTokenExpected: true })
+  }
+
+  const ok = await appSignIn()
+  const tokens = await exchange(ok)
+  assert.equal(tokens.claims()!.sub, id)
+  assert.equal(tokens.claims()!.email, 'ada@example.com')
+  await assert.rejects(exchange(ok), 'a code works once')
+  await assert.rejects(exchange({ ...(await appSignIn()), verifier: client.randomPKCECodeVerifier() }), 'a stolen code without the verifier is useless')
+  await assert.rejects(exchange({ ...(await appSignIn()), nonce: client.randomNonce() }), 'an ID token for another sign-in is refused')
 })

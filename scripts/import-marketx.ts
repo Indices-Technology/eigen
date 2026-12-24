@@ -7,8 +7,15 @@ import { normalizeIdentifier } from '../src/accounts.ts'
  *   MARKETX_DATABASE_URL=... node --env-file=.env scripts/import-marketx.ts          report only
  *   MARKETX_DATABASE_URL=... node --env-file=.env scripts/import-marketx.ts --apply  write to DATABASE_URL
  *
- * Reads MarketX, never writes it. Safe to rerun: existing Eigen rows are left
- * alone (on conflict do nothing), so it only ever adds accounts.
+ * Reads MarketX, never writes it. Safe to rerun, and meant to be: until the
+ * cutover MarketX is still where passwords change, so each run
+ * - adds MarketX accounts Eigen doesn't have,
+ * - refreshes accounts nobody has used through Eigen yet (no audit_events
+ *   row): MarketX is still their source of truth, so a password changed there
+ *   carries over,
+ * - leaves alone every account that has been used through Eigen: from that
+ *   moment Eigen is the source of truth,
+ * - skips and lists clashes (email/phone already on another Eigen account).
  *
  * What carries over: id (so `sub` = Profile.id everywhere), email, phone,
  * verification times, the argon2 password hash (same parameters, ADR-0004).
@@ -79,8 +86,24 @@ if (import.meta.main) {
     try {
       await target.query('begin')
       let inserted = 0
+      let refreshed = 0
       const clashes: string[] = []
       for (const a of ok) {
+        // Untouched by Eigen and actually different: copy MarketX's current
+        // values, unless that would take another account's email or phone.
+        const u = await target.query(
+          `update accounts set email = $2, email_verified_at = $3, phone = $4, phone_verified_at = $5, password_hash = $6
+           where id = $1
+             and not exists (select 1 from audit_events e where e.account_id = accounts.id)
+             and (email, email_verified_at, phone, phone_verified_at, password_hash)
+                 is distinct from ($2::text, $3::timestamptz, $4::text, $5::timestamptz, $6::text)
+             and not exists (select 1 from accounts o where o.id <> $1 and (o.email = $2 or o.phone = $4))`,
+          [a.id, a.email, a.email_verified_at, a.phone, a.phone_verified_at, a.password_hash],
+        )
+        if (u.rowCount) {
+          refreshed++
+          continue
+        }
         // Any conflict skips the row: same id = already imported (or created
         // through Eigen and mirrored into MarketX with this id); same email or
         // phone under another id = two accounts for one person, sorted by hand.
@@ -95,7 +118,7 @@ if (import.meta.main) {
         }
       }
       await target.query('commit')
-      console.log(`\nInserted ${inserted}; ${ok.length - inserted - clashes.length} already present.`)
+      console.log(`\nInserted ${inserted}; refreshed ${refreshed}; ${ok.length - inserted - refreshed - clashes.length} already up to date or used through Eigen.`)
       if (clashes.length) {
         console.log(`NOT imported, email/phone already on a different Eigen account (${clashes.length}):`)
         for (const c of clashes) console.log(`    ${c}`)
