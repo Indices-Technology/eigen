@@ -61,18 +61,22 @@ test('destroy removes one record', async (t) => {
   assert.equal(await s.code.find('c1'), undefined)
 })
 
-test('revokeByGrantId removes that grant across kinds and nothing else', async (t) => {
+test('revokeByGrantId removes that grant for its own kind only', async (t) => {
   const s = await setup(t)
   if (!s) return
   const Adapter = pgAdapter(s.db.client)
   const access = new Adapter('AccessToken')
+  const interaction = new Adapter('Interaction')
   await s.code.upsert('c1', { grantId: 'g1' }, 60)
   await access.upsert('a1', { grantId: 'g1' }, 60)
   await access.upsert('a2', { grantId: 'g2' }, 60)
+  await interaction.upsert('i1', { grantId: 'g1' }, 60)
   await access.revokeByGrantId('g1')
-  assert.equal(await s.code.find('c1'), undefined)
   assert.equal(await access.find('a1'), undefined)
   assert.ok(await access.find('a2'), 'another grant must survive')
+  // The library revokes each token kind itself; a sign-in in progress must survive.
+  assert.ok(await interaction.find('i1'), 'Interaction must survive')
+  assert.ok(await s.code.find('c1'), 'codes are revoked by their own call')
 })
 
 test('hostile ids are data, not SQL', async (t) => {

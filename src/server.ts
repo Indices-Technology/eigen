@@ -2,6 +2,10 @@ import pg from 'pg'
 import { createApp } from './app.ts'
 import { cleanup } from './cleanup.ts'
 import { configFromEnv } from './config.ts'
+import { initSentry } from './sentry.ts'
+
+// Errors to Sentry, only when SENTRY_DSN is set (src/sentry.ts).
+if (process.env.SENTRY_DSN) initSentry(process.env.SENTRY_DSN)
 
 // The app's pool may use Neon's -pooler URL: nothing here relies on
 // per-connection state. Migrations and tests must not (see .env.example).

@@ -17,7 +17,9 @@ same day.
 - [x] MarketX `POST /api/auth/eigen/native` (app posts code + verifier + nonce)
 - [ ] Eigen `CLIENTS`: add `marketx-mobile` (below); MarketX:
   `EIGEN_MOBILE_CLIENT_ID=marketx-mobile`, `EIGEN_MOBILE_CLIENT_SECRET=<same secret>`
-- [ ] Mobile: Eigen sign-in built, released to Play and TestFlight
+- [x] Mobile: Eigen sign-in built (2026-12-24), not yet released
+- [x] MarketX `EIGEN_ONLY` switch built (2026-12-25), off until cutover
+- [ ] Mobile: released to Play and TestFlight
 - [ ] Mobile: minimum-version gate, so old app versions are told to update
 - [ ] Eigen's own WhatsApp token and an `indicestech.com` email sender
   (optional for MarketX, needed before a second app)
@@ -44,16 +46,21 @@ The `marketx-mobile` entry, added to the `CLIENTS` array next to
    2026-12-23 (75 accounts). A rerun adds new accounts and refreshes email,
    phone and password for accounts never used through Eigen; an account with
    any Eigen activity is never touched. Safe to repeat.
-3. MarketX: set `NUXT_PUBLIC_EIGEN_LOGIN=true`, hide the old forms, and turn
-   off the old login endpoints (password, phone code, Google, register,
-   forgot/reset password, checkout code).
+3. MarketX: set `EIGEN_ONLY=true` (Railway redeploys). That one switch:
+   old sign-in endpoints answer 410 (password, phone code, Google/Facebook,
+   register, register-seller, forgot/reset password, checkout code), old
+   pages redirect to /user-login, which shows only "Continue with Indices
+   Account", and checkout sends guests through Eigen with their basket kept.
+   Signed-in people stay signed in.
 4. Raise the mobile minimum version to the Eigen release.
 5. Watch `audit_events` in Eigen and MarketX `LOGIN_BLOCKED` audit rows for
    "not migrated" refusals; each one is a clash to fix by hand.
 
 ## Rollback
 
-Unset `EIGEN_*` and `NUXT_PUBLIC_EIGEN_LOGIN` in MarketX and turn the old
-endpoints back on. Accounts created in Eigen during the window also exist in
+Unset `EIGEN_ONLY` in MarketX (Railway redeploys). Everything old comes back
+as it was; nothing was deleted. Keep `EIGEN_*` set so people who joined
+through Eigen can still sign in (and `NUXT_PUBLIC_EIGEN_LOGIN=true` so the
+button stays). Accounts created in Eigen during the window also exist in
 MarketX with the same id, so nobody loses an account; only passwords set in
 Eigen during the window are not known to MarketX.

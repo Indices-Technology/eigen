@@ -596,3 +596,39 @@ test('mobile app: browser step in the app, code redeemed by its server exactly a
   await assert.rejects(exchange({ ...(await appSignIn()), verifier: client.randomPKCECodeVerifier() }), 'a stolen code without the verifier is useless')
   await assert.rejects(exchange({ ...(await appSignIn()), nonce: client.randomNonce() }), 'an ID token for another sign-in is refused')
 })
+
+test('switch account: signed in as A on this browser, signing in as B ends A and lands B in the app', async (t) => {
+  const h = await harness(t)
+  if (!h) return
+  await addAccount(h, { email: 'a@example.com', password: STRONG })
+  const b = await addAccount(h, { email: 'b@example.com', password: STRONG })
+  const first = await startSignIn(h)
+  await finishSignIn(h, await h.go(`/interaction/${first.uid}/login`, form({ identifier: 'a@example.com', password: STRONG })), first.verifier)
+
+  // The app always asks (prompt=login); a different person signs in.
+  const second = await startSignIn(h, { prompt: 'login' })
+  const page = await h.go(`/interaction/${second.uid}/login`, form({ identifier: 'b@example.com', password: STRONG }))
+  const html = await page.text()
+  // oidc-provider ends A's session with a self-submitting form. Its one script
+  // must be allowed by our CSP, or the page sits blank (the 2026-12-26 hang).
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)![1]
+  const sha = createHash('sha256').update(script).digest('base64')
+  const scriptSrc = (page.headers.get('content-security-policy') ?? '').split(';').map((d) => d.trim()).find((d) => d.startsWith('script-src'))
+  assert.ok(scriptSrc?.includes(`'sha256-${sha}'`), `script blocked by CSP: ${scriptSrc}`)
+  assert.doesNotMatch(scriptSrc!, /unsafe-inline|'self'/, 'no other script may run')
+
+  // What the browser's script does: submit the form.
+  const action = html.match(/action="([^"]+)"/)![1]
+  const fields = Object.fromEntries([...html.matchAll(/name="(\w+)" value="([^"]*)"/g)].map((m) => [m[1], m[2]]))
+  const res = await h.go(new URL(action).pathname, form(fields))
+  const tokens = await finishSignIn(h, res, second.verifier)
+  assert.equal(tokens.claims.sub, b)
+})
+
+test('pages without the account switch allow no script at all', async (t) => {
+  const h = await harness(t)
+  if (!h) return
+  const { page } = await startSignIn(h)
+  const scriptSrc = (page.headers.get('content-security-policy') ?? '').split(';').map((d) => d.trim()).find((d) => d.startsWith('script-src'))
+  assert.equal(scriptSrc, "script-src 'report-sample'")
+})

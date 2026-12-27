@@ -102,5 +102,8 @@ export function createProvider(config: EigenConfig) {
   // Railway ends HTTPS at its proxy and forwards plain http. Trust its
   // X-Forwarded-Proto/Host so endpoint URLs come out as https://accounts...
   provider.proxy = true
+  // The library answers its own crashes with renderError and logs nothing;
+  // without this a 500 inside the protocol would be invisible.
+  provider.on('server_error', (_ctx, err) => console.error('[oidc]', err))
   return provider
 }

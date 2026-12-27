@@ -34,6 +34,12 @@ export function securityHeaders(issuer: string, clients: ClientMetadata[]) {
     .filter((u): u is string => typeof u === 'string' && u.startsWith('https://') && !/[\s;,']/.test(u))
   const csp = [
     "default-src 'none'",
+    // Allows no script by itself. It must exist, though: when someone signs in
+    // as a different account over an existing session, oidc-provider ends the
+    // old session with a self-submitting form and adds that one script's
+    // sha256 to THIS directive. With no script-src the hash had nowhere to go,
+    // the form never submitted, and sign-in hung on a blank page.
+    "script-src 'report-sample'",
     "style-src 'self'",
     ["img-src 'self' data:", ...logos].join(' '),
     `form-action ${formAction}`,

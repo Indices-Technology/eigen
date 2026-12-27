@@ -56,7 +56,8 @@ test('pages carry the security headers', async (t) => {
   const csp = res.headers.get('content-security-policy') ?? ''
   assert.match(csp, /default-src 'none'/)
   assert.match(csp, /frame-ancestors 'none'/)
-  assert.doesNotMatch(csp, /script-src/, 'no scripts allowed at all')
+  // Allows no script; only oidc-provider's account-switch page adds one hash (signin.test.ts).
+  assert.match(csp, /script-src 'report-sample';/, 'no scripts allowed at all')
   assert.equal(res.headers.get('x-frame-options'), 'DENY')
   assert.equal(res.headers.get('referrer-policy'), 'no-referrer')
   assert.equal(res.headers.get('cache-control'), 'no-store')

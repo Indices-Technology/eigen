@@ -58,8 +58,11 @@ export function pgAdapter(db: Pick<pg.Pool, 'query'>) {
     }
 
     async revokeByGrantId(grantId: string) {
-      // Across all kinds: logout or a replayed code kills every token of the grant.
-      await db.query('delete from oidc_payloads where grant_id = $1', [grantId])
+      // This kind only. The library calls this once per token kind (access,
+      // refresh, code...) and destroys the Grant itself. Deleting across kinds
+      // also wiped the Interaction of a sign-in in progress, so signing in as a
+      // different account over an existing session failed (2026-12-26).
+      await db.query('delete from oidc_payloads where kind = $1 and grant_id = $2', [this.kind, grantId])
     }
 
     /** One unexpired record, with `consumed` set the way the library expects. */
