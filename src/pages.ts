@@ -94,15 +94,18 @@ export interface LoginView {
 
 export function loginPage(v: LoginView) {
   const base = `/interaction/${esc(v.uid)}`
+  // With Google on offer, no autofocus: a focused field opens the phone keyboard
+  // over the page and invites typing, when one tap on Google is the faster way.
+  const focus = v.google ? '' : 'autofocus'
   const form = v.tab === 'password'
     ? `<form method="post" action="${base}/login" class="stack">
-        <label>Email or phone<input name="identifier" autocomplete="username" required autofocus value="${esc(v.identifier)}"></label>
+        <label>Email or phone<input name="identifier" autocomplete="username" required ${focus} value="${esc(v.identifier)}"></label>
         <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
         <button type="submit">Sign in</button>
       </form>
       <div class="links"><a href="${base}/forgot">Forgot password?</a><a href="${base}/signup">Create account</a></div>`
     : `<form method="post" action="${base}/code" class="stack">
-        <label>Phone or email<input name="identifier" autocomplete="username" placeholder="0801 234 5678 or you@example.com" required autofocus value="${esc(v.identifier)}"></label>
+        <label>Phone or email<input name="identifier" autocomplete="username" placeholder="0801 234 5678 or you@example.com" required ${focus} value="${esc(v.identifier)}"></label>
         <button type="submit">Send code</button>
       </form>
       <p class="note">Phones get the code on WhatsApp, emails by email. New here? We create your account when you confirm the code.</p>`

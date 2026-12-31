@@ -1,6 +1,7 @@
 import express from 'express'
 import { accountRoutes } from './account.ts'
 import type { EigenConfig } from './config.ts'
+import { deletionRoutes } from './deletion.ts'
 import { googleReturn, interactions } from './interactions.ts'
 import { createProvider } from './oidc.ts'
 import { CSS } from './pages.ts'
@@ -43,6 +44,7 @@ export function createApp(config: EigenConfig) {
   const guard = sameOriginPosts(config.issuer)
   app.use('/interaction', guard, interactions(provider, config))
   app.get('/callback/google', googleReturn(provider, config))
+  app.use(deletionRoutes(config)) // app-to-app, client credentials; not a browser form
   app.use(guard, accountRoutes(provider, config))
 
   // Last: the provider answers every path it doesn't know with its own 404.

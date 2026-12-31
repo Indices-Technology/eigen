@@ -38,6 +38,25 @@ The `marketx-mobile` entry, added to the `CLIENTS` array next to
 }
 ```
 
+## Posta (`posta-web`)
+
+Posta signs in through Eigen only (no password form of its own), so it must be
+live before MarketX turns on `EIGEN_ONLY`. Add to `CLIENTS`:
+
+```json
+{
+  "client_id": "posta-web",
+  "client_secret": "<secret>",
+  "client_name": "Posta",
+  "redirect_uris": ["https://posta.indicestech.com/api/auth/eigen/callback"],
+  "post_logout_redirect_uris": ["https://posta.indicestech.com/login"]
+}
+```
+
+Posta on Railway: `NUXT_EIGEN_CLIENT_SECRET=<same secret>`,
+`NUXT_SESSION_PASSWORD=<openssl rand -base64 32>`, `NUXT_STAFF_IDS=<your
+account id>` (Eigen has no roles; these ids get Posta's staff pages).
+
 ## Cutover day, in this order
 
 1. Report the import (no writes) and read the clash list:

@@ -14,3 +14,4 @@ who joins later and asks "why is it like this?". Format follows
 | [0005](0005-native-apps.md) | Native apps sign in through the system browser with PKCE | Accepted |
 | [0006](0006-signing-keys.md) | ES256 signing keys, held in the `JWKS` environment secret | Accepted |
 | [0007](0007-abuse-controls.md) | Rate limits in Postgres, strict headers, sign-up may reveal an email exists | Accepted |
+| [0008](0008-api-access-tokens.md) | API access tokens: JWTs addressed to one API, checked locally | Proposed |
